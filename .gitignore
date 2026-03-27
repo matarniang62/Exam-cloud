@@ -1,0 +1,20 @@
+# Environment variables
+.env
+
+# Docker volumes (if stored locally)
+volumes/
+data/
+
+# Logs
+logs/
+*.log
+suricata/logs/*
+!suricata/logs/.gitkeep
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.bak

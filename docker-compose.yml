@@ -1,0 +1,135 @@
+version: "3.8"
+
+networks:
+  soc-frontend:
+    driver: bridge
+  soc-backend:
+    driver: bridge
+
+volumes:
+  wazuh_manager_data:
+  wazuh_indexer_data:
+  grafana_data:
+  thehive_data:
+  cassandra_data:
+
+services:
+  wazuh-manager:
+    image: wazuh/wazuh-manager:4.7.2
+    hostname: wazuh-manager
+    networks:
+      - soc-backend
+    ports:
+      - "1514:1514/udp"
+      - "1515:1515/tcp"
+      - "55000:55000/tcp"
+    volumes:
+      - wazuh_manager_data:/var/ossec/data
+      - ./wazuh/config/active-response.xml:/var/ossec/etc/active-response.conf
+    environment:
+      WAZUH_MANAGER_NAME: wazuh-manager
+      WAZUH_INDEXER_URL: wazuh-indexer:9200
+      WAZUH_PASSWORD: ${WAZUH_MANAGER_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:55000/ | grep -q 'Wazuh' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: always
+
+  wazuh-indexer:
+    image: wazuh/wazuh-indexer:4.7.2
+    hostname: wazuh-indexer
+    networks:
+      - soc-backend
+    volumes:
+      - wazuh_indexer_data:/usr/share/wazuh-indexer/data
+    environment:
+      discovery.type: single-node
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    restart: always
+
+  wazuh-dashboard:
+    image: wazuh/wazuh-dashboard:4.7.2
+    hostname: wazuh-dashboard
+    networks:
+      - soc-frontend
+      - soc-backend
+    ports:
+      - "443:5601"
+    depends_on:
+      - wazuh-manager
+    environment:
+      WAZUH_INDEXER_URL: https://wazuh-indexer:9200
+      SERVER_HOST: 0.0.0.0
+      DASHBOARD_USERNAME: ${DASHBOARD_USERNAME}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD}
+    restart: always
+
+  grafana:
+    image: grafana/grafana:10.2.0
+    hostname: grafana
+    networks:
+      - soc-frontend
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+    restart: always
+
+  cassandra:
+    image: cassandra:latest
+    hostname: cassandra
+    networks:
+      - soc-backend
+    volumes:
+      - cassandra_data:/var/lib/cassandra
+    environment:
+      CASSANDRA_CLUSTER_NAME: ${CASSANDRA_CLUSTER_NAME}
+      CASSANDRA_HEAP_SIZE: 512M
+    restart: always
+
+  thehive:
+    image: strangebee/thehive:5.2
+    hostname: thehive
+    networks:
+      - soc-frontend
+      - soc-backend
+    ports:
+      - "9000:9000"
+    depends_on:
+      - cassandra
+    volumes:
+      - thehive_data:/opt/thehive/data
+      - ./thehive/config/application.conf:/opt/thehive/conf/application.conf
+    environment:
+      THEHIVE_SECRET: ${THEHIVE_SECRET}
+    restart: always
+
+  suricata:
+    image: jasonish/suricata:latest
+    hostname: suricata
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    volumes:
+      - ./suricata/rules:/etc/suricata/rules
+      - ./suricata/logs:/var/log/suricata
+    environment:
+      SURICATA_INTERFACE: ${SURICATA_INTERFACE}
+    command: suricata -i ${SURICATA_INTERFACE} -S /etc/suricata/rules/custom.rules
+    restart: always
+
+  dvwa:
+    image: vulnerables/web-dvwa
+    hostname: dvwa
+    networks:
+      - soc-frontend
+    ports:
+      - "8080:80"
+    restart: always
